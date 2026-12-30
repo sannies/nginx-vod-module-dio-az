@@ -155,6 +155,8 @@ jobs:
           ./bitrate_test
           ./bitset/build.sh
           ./bitset_test
+          ./hls_master_playlist/build.sh
+          ./hls_master_playlist_test
           ./json_parser/build.sh
           ./json_parser_test
           ./parse_utils/build.sh
