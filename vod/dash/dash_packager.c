@@ -60,11 +60,12 @@ static const char mpd_adaptation_header_video[] =
 	"        contentType=\"video\"\n"
 	"        mimeType=\"%V\"\n"
 	"        lang=\"%V\"\n"
+	"        subsegmentAlignment=\"true\"\n"
+	"        subsegmentStartsWithSAP=\"1\"\n"
 	"        segmentAlignment=\"true\"\n"
 	"        startWithSAP=\"1\"\n"
 	"        maxWidth=\"%uD\"\n"
-	"        maxHeight=\"%uD\"\n"
-	"        maxFrameRate=\"%V\">\n";
+	"        maxHeight=\"%uD\">\n";
 
 static const char mpd_adaptation_header_audio[] =
 	"    <AdaptationSet\n"
@@ -94,14 +95,14 @@ static const char mpd_adaptation_header_subtitle_vtt[] =
 static const char mpd_label[] = "      <Label>%V</Label>\n";
 
 static const char mpd_audio_channel_config[] =
-	"      <AudioChannelConfiguration\n"
-	"          schemeIdUri=\"urn:mpeg:dash:23003:3:audio_channel_configuration:2011\"\n"
-	"          value=\"%uD\"/>\n";
+	"        <AudioChannelConfiguration\n"
+	"            schemeIdUri=\"urn:mpeg:dash:23003:3:audio_channel_configuration:2011\"\n"
+	"            value=\"%uD\"/>\n";
 
 static const char mpd_audio_channel_config_eac3[] =
-	"      <AudioChannelConfiguration\n"
-	"          schemeIdUri=\"tag:dolby.com,2014:dash:audio_channel_configuration:2011\"\n"
-	"          value=\"%uxD\"/>\n";
+	"        <AudioChannelConfiguration\n"
+	"            schemeIdUri=\"tag:dolby.com,2014:dash:audio_channel_configuration:2011\"\n"
+	"            value=\"%uxD\"/>\n";
 
 static const char mpd_accessibility[] = "      <Accessibility schemeIdUri=\"%V\" value=\"%V\"/>\n";
 
@@ -116,14 +117,12 @@ static const vod_str_t mpd_scan_type[SCAN_TYPE_COUNT] = {
 static const char mpd_representation_header_video[] =
 	"      <Representation\n"
 	"          id=\"%V\"\n"
-	"          mimeType=\"%V\"\n"
 	"          codecs=\"%V\"\n"
 	"          width=\"%uD\"\n"
 	"          height=\"%uD\"\n"
 	"          frameRate=\"%V\"\n"
 	"%V" // scan type
 	"          sar=\"1:1\"\n"
-	"          startWithSAP=\"1\"\n"
 	"          bandwidth=\"%uD\">\n";
 
 static const char mpd_representation_header_audio[] =
@@ -723,7 +722,6 @@ dash_packager_write_mpd_period(u_char* p, write_period_context_t* context) {
 	uint32_t filtered_clip_offset;
 	uint32_t max_width = 0;
 	uint32_t max_height = 0;
-	uint32_t max_framerate_duration = 0;
 	uint32_t segment_count = 0;
 	uint32_t start_number;
 	uint32_t adapt_id = 1;
@@ -821,16 +819,9 @@ dash_packager_write_mpd_period(u_char* p, write_period_context_t* context) {
 				if (cur_track->media_info.u.video.height > max_height) {
 					max_height = cur_track->media_info.u.video.height;
 				}
-
-				if (max_framerate_duration == 0
-				    || max_framerate_duration > cur_track->media_info.min_frame_duration) {
-					max_framerate_duration = cur_track->media_info.min_frame_duration;
-				}
 			}
 
 			// print the header
-			dash_packager_write_frame_rate(max_framerate_duration, DASH_TIMESCALE, &frame_rate);
-
 			p = vod_sprintf(
 				p,
 				mpd_adaptation_header_video,
@@ -838,8 +829,7 @@ dash_packager_write_mpd_period(u_char* p, write_period_context_t* context) {
 				&dash_codecs[reference_track->media_info.codec_id].mime_type,
 				lang_str,
 				max_width,
-				max_height,
-				&frame_rate
+				max_height
 			);
 
 			if (reference_track->media_info.tags.label.len > 0) {
@@ -858,18 +848,6 @@ dash_packager_write_mpd_period(u_char* p, write_period_context_t* context) {
 
 			if (reference_track->media_info.tags.label.len > 0) {
 				p = vod_sprintf(p, mpd_label, &reference_track->media_info.tags.label);
-			}
-
-			if (reference_track->media_info.codec_id == VOD_CODEC_ID_EAC3) {
-				p = vod_sprintf(
-					p,
-					mpd_audio_channel_config_eac3,
-					dash_packager_get_eac3_channel_config(&reference_track->media_info)
-				);
-			} else {
-				p = vod_sprintf(
-					p, mpd_audio_channel_config, (uint32_t)reference_track->media_info.u.audio.channels
-				);
 			}
 			break;
 
@@ -992,7 +970,6 @@ dash_packager_write_mpd_period(u_char* p, write_period_context_t* context) {
 					p,
 					mpd_representation_header_video,
 					&representation_id,
-					&dash_codecs[cur_track->media_info.codec_id].mime_type,
 					&cur_track->media_info.codec_name,
 					(uint32_t)cur_track->media_info.u.video.width,
 					(uint32_t)cur_track->media_info.u.video.height,
@@ -1012,6 +989,18 @@ dash_packager_write_mpd_period(u_char* p, write_period_context_t* context) {
 					cur_track->media_info.u.audio.sample_rate,
 					cur_track->media_info.bitrate
 				);
+
+				if (cur_track->media_info.codec_id == VOD_CODEC_ID_EAC3) {
+					p = vod_sprintf(
+						p,
+						mpd_audio_channel_config_eac3,
+						dash_packager_get_eac3_channel_config(&cur_track->media_info)
+					);
+				} else {
+					p = vod_sprintf(
+						p, mpd_audio_channel_config, (uint32_t)cur_track->media_info.u.audio.channels
+					);
+				}
 				break;
 
 			case MEDIA_TYPE_SUBTITLE:
@@ -1312,7 +1301,6 @@ dash_packager_build_mpd(
 			  * media_set->track_count[MEDIA_TYPE_VIDEO]
 		// audio adaptations
 		+ (((sizeof(mpd_adaptation_header_audio) - 1) + VOD_INT32_LEN + MAX_MIME_TYPE_SIZE)
-	       + ((sizeof(mpd_audio_channel_config_eac3) - 1) + VOD_INT32_LEN)
 	       + (sizeof(mpd_label) - 1)
 	       + (sizeof(mpd_adaptation_footer) - 1))
 			  * context.adaptation_sets.count[ADAPTATION_TYPE_AUDIO]
@@ -1322,6 +1310,7 @@ dash_packager_build_mpd(
 	        + MAX_MIME_TYPE_SIZE
 	        + MAX_CODEC_NAME_SIZE
 	        + 2 * VOD_INT32_LEN)
+	       + ((sizeof(mpd_audio_channel_config_eac3) - 1) + VOD_INT32_LEN)
 	       + (sizeof(mpd_representation_footer) - 1))
 			  * media_set->track_count[MEDIA_TYPE_AUDIO]
 		+ (sizeof(mpd_period_footer) - 1)
